@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { newsletterErrorMessage, newsletterMarkup, newsletterState, newsletterStatus, newsletterSuccessMessage, newsletterView } from "../lib/newsletter.mjs";
 
 const endpoint = "https://newsletter.example/subscribe";
@@ -67,7 +70,7 @@ test("newsletter view renders every page from one resolved live predicate", () =
     assert.equal(view.status, newsletterStatus(state), item.name);
     assert.equal(view.successMessage, newsletterSuccessMessage(state), item.name);
     assert.equal(view.errorMessage, newsletterErrorMessage(state), item.name);
-    assert.match(view.cta, item.expected ? /Subscribe to the newsletter/ : /Newsletter signup is not active/, item.name);
+    assert.match(view.cta, item.expected ? /Newsletter signup is available/ : /Newsletter signup is not active/, item.name);
     assert.match(newsletter, new RegExp(view.status), item.name);
     if (item.expected) {
       assert.match(newsletter, new RegExp(`action="${endpoint}" method="post"`), item.name);
@@ -77,6 +80,61 @@ test("newsletter view renders every page from one resolved live predicate", () =
       assert.doesNotMatch(newsletter, /action="https?:\/\//, item.name);
       assert.match(newsletter, /<input[^>]*disabled aria-disabled="true"/, item.name);
       assert.match(newsletter, /<button[^>]*disabled aria-disabled="true"/, item.name);
+    }
+  }
+});
+
+test("each configured state is rendered consistently across every newsletter surface", () => {
+  const cases = [
+    { name: "live false without endpoint", live: "false", endpoint: null, expected: false },
+    { name: "live false with HTTPS endpoint", live: "false", endpoint, expected: false },
+    { name: "live true without endpoint", live: "true", endpoint: null, expected: false },
+    { name: "live true with HTTP endpoint", live: "true", endpoint: "http://newsletter.example/subscribe", expected: false },
+    { name: "live true with credential endpoint", live: "true", endpoint: "https://token@newsletter.example/subscribe", expected: false },
+    { name: "live true with HTTPS endpoint", live: "true", endpoint, expected: true },
+  ];
+  const root = process.cwd();
+  for (const item of cases) {
+    const fixture = mkdtempSync(path.join(tmpdir(), "newsletter-build-"));
+    try {
+      for (const directory of ["lib", "public", "scripts"]) cpSync(path.join(root, directory), path.join(fixture, directory), { recursive: true });
+      const configPath = path.join(fixture, "public/data/newsletter-config.json");
+      const config = JSON.parse(readFileSync(configPath, "utf8"));
+      config.hosted_form_endpoint = item.endpoint;
+      writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
+      const build = spawnSync(process.execPath, ["scripts/build-static-site.mjs"], { cwd: fixture, env: { ...process.env, NEWSLETTER_LIVE: item.live }, encoding: "utf8" });
+      assert.equal(build.status, 0, `${item.name}: ${build.stderr}`);
+      assert.equal(newsletterView(newsletterState(item)).buildSummary, item.expected, `${item.name}: build summary`);
+      const pages = {
+        homepage: readFileSync(path.join(fixture, "out/index.html"), "utf8"),
+        newsletter: readFileSync(path.join(fixture, "out/newsletter/index.html"), "utf8"),
+        product: readFileSync(path.join(fixture, "out/products/index.html"), "utf8"),
+        success: readFileSync(path.join(fixture, "out/newsletter/success/index.html"), "utf8"),
+        error: readFileSync(path.join(fixture, "out/newsletter/error/index.html"), "utf8"),
+      };
+      const productPages = [pages.product, readFileSync(path.join(fixture, "out/products/audit-first-toolkit/index.html"), "utf8"), readFileSync(path.join(fixture, "out/products/from-backtest-to-evidence/index.html"), "utf8")];
+      if (item.expected) {
+        assert.match(pages.homepage, /Newsletter signup is active\./, item.name);
+        assert.match(pages.newsletter, /Newsletter signup is available\./, item.name);
+        for (const productPage of productPages) assert.match(productPage, /Newsletter signup is available/, item.name);
+        assert.match(pages.newsletter, new RegExp(`action="${endpoint}" method="post"`), item.name);
+        assert.match(pages.newsletter, /<input[^>]*aria-disabled="false"/, item.name);
+        assert.match(pages.newsletter, /<button[^>]*aria-disabled="false"/, item.name);
+        assert.match(pages.success, /Your subscription request was sent to the newsletter provider\. Check your inbox and complete the double-opt-in confirmation\. You are not subscribed until you confirm\./, item.name);
+        assert.match(pages.error, /The newsletter provider could not confirm that the subscription request was completed\. Please return to the newsletter page and try again\./, item.name);
+      } else {
+        for (const page of Object.values(pages)) assert.match(page, /Newsletter signup is not active/, item.name);
+        for (const productPage of productPages) assert.match(productPage, /Newsletter signup is not active/, item.name);
+        assert.doesNotMatch(pages.newsletter, /action="https?:\/\//, item.name);
+        assert.doesNotMatch(pages.newsletter, /<form[^>]*method=/, item.name);
+        assert.match(pages.newsletter, /<input[^>]*disabled aria-disabled="true"/, item.name);
+        assert.match(pages.newsletter, /<button[^>]*disabled aria-disabled="true"/, item.name);
+        assert.match(pages.success, /No subscription confirmation is available/, item.name);
+        assert.match(pages.error, /Return to the newsletter page for current availability/, item.name);
+      }
+      for (const page of Object.values(pages)) assert.doesNotMatch(page, /NEWSLETTER_LIVE=(?:true|false)/, item.name);
+    } finally {
+      rmSync(fixture, { recursive: true, force: true });
     }
   }
 });
