@@ -3,7 +3,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const base = "/crypto-research-portfolio";
-const required = ["research", "thesis", "architecture", "insights", "resources", "newsletter", "products", "about", "legal"];
+const required = ["research", "thesis", "architecture", "research-log", "insights", "resources", "resources/backtest-audit-starter", "newsletter", "products", "about", "legal"];
 const assetExtension = /\.(?:pdf|svg|png|jpe?g|css|js|json|xml|txt)$/i;
 const visit = directory => readdirSync(directory, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? visit(path.join(directory, entry.name)) : [path.join(directory, entry.name)]);
 export const checkStaticOutput = (root = process.cwd()) => {
@@ -11,6 +11,7 @@ export const checkStaticOutput = (root = process.cwd()) => {
   if (!existsSync(out)) throw new Error("Build output does not exist; run npm run build first.");
   if (!existsSync(path.join(out, "robots.txt"))) throw new Error("Missing robots.txt.");
   if (!existsSync(path.join(out, "sitemap.xml"))) throw new Error("Missing sitemap.xml.");
+  if (!existsSync(path.join(out, "rss.xml"))) throw new Error("Missing rss.xml.");
   for (const route of required) if (!existsSync(path.join(out, route, "index.html"))) throw new Error(`Missing static route: /${route}`);
   const files = visit(out);
   if (files.some(file => /\/api\//.test(file))) throw new Error("Static output contains an API route.");
