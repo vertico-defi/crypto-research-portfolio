@@ -58,10 +58,26 @@ test("educational tools are local-only and the product remains non-purchasable",
 test("free sample, sitemap, RSS, and static social asset are published", () => {
   assert.equal(existsSync("out/assets/strategy-preregistration-starter.md"), true);
   assert.equal(existsSync("out/assets/regimemoe-social-card.svg"), true);
+  assert.equal(existsSync("out/assets/regimemoe-social-card.png"), true);
+  const home = read("/index.html");
+  assert.match(home, new RegExp(`<meta property="og:image" content="${base}/assets/regimemoe-social-card\\.png">`));
+  assert.match(home, new RegExp(`<meta name="twitter:image" content="${base}/assets/regimemoe-social-card\\.png">`));
   assert.match(read("/resources/strategy-preregistration-starter/index.html"), /Download Markdown/);
   const sitemap = read("/sitemap.xml");
   for (const route of ["/start-here/", "/tools/transaction-cost-drag/", "/tools/backtest-readiness/", "/research/regimemoe/"]) assert.match(sitemap, new RegExp(`${base}${route}`));
   const rss = read("/rss.xml");
   assert.match(rss, /<title>Vertico Research<\/title>/);
   assert.match(rss, /what-is-a-regime-aware-mixture-of-experts/);
+});
+
+test("mobile navigation remains available without JavaScript", () => {
+  const home = read("/index.html");
+  const css = read("/assets/site.css");
+  assert.match(home, /id="mobile-navigation" class="mobile-nav" aria-label="Mobile navigation" data-open="false"/);
+  assert.match(home, /<script>document\.documentElement\.classList\.add\('js'\)<\/script>/);
+  assert.match(home, /<noscript><style>@media\(max-width:900px\)\{\.mobile-nav\{display:block!important\}\}<\/style>/);
+  assert.match(css, /\.mobile-toggle\{display:none\}\.mobile-nav\{display:block\}/);
+  assert.match(css, /\.js \.mobile-nav\{display:none\}/);
+  assert.match(css, /@media\(min-width:901px\)\{\.mobile-nav\[data-open="true"\]\{display:none\}\}/);
+  assert.match(read("/assets/site.js"), /document\.documentElement\.classList\.add\('js'\)/);
 });
