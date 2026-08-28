@@ -23,8 +23,9 @@ test("newsletter activation requires NEWSLETTER_LIVE=true and a valid hosted end
     assert.equal(state.action, item.expected ? endpoint : null, item.name);
     assert.equal(state.method, item.expected ? "post" : null, item.name);
     assert.match(markup, new RegExp(newsletterStatus(state)), item.name);
-    assert.match(markup, item.expected ? /aria-disabled="false"/ : /disabled aria-disabled="true"/, item.name);
-    assert.match(markup, item.expected ? /action="https:\/\/newsletter\.example\/subscribe" method="post"/ : /<form aria-describedby/, item.name);
+    assert.match(markup, item.expected ? /aria-disabled="false"/ : /Newsletter signup is not active/, item.name);
+    assert.match(markup, item.expected ? /action="https:\/\/newsletter\.example\/subscribe" method="post"/ : /Privacy policy/, item.name);
+    if (!item.expected) assert.doesNotMatch(markup, /<form|<input|<button/, item.name);
   }
 });
 
@@ -45,7 +46,7 @@ test("newsletter rejects unsafe endpoints and does not expose configured secrets
     assert.doesNotMatch(html, /NEWSLETTER_LIVE=(?:true|false)/);
   }
   const newsletter = readFileSync("out/newsletter/index.html", "utf8");
-  assert.match(newsletter, /disabled aria-disabled="true"/);
+  assert.doesNotMatch(newsletter, /<form\b|<input[^>]*id="email"|Signup unavailable/);
   assert.doesNotMatch(newsletter, /action="https?:\/\//);
   assert.doesNotMatch(newsletter, /api[_-]?key|secret|token/i);
   assert.match(readFileSync("out/newsletter/success/index.html", "utf8"), /No subscription confirmation is available/);
@@ -78,8 +79,7 @@ test("newsletter view renders every page from one resolved live predicate", () =
       assert.match(newsletter, /<button[^>]*aria-disabled="false"/, item.name);
     } else {
       assert.doesNotMatch(newsletter, /action="https?:\/\//, item.name);
-      assert.match(newsletter, /<input[^>]*disabled aria-disabled="true"/, item.name);
-      assert.match(newsletter, /<button[^>]*disabled aria-disabled="true"/, item.name);
+      assert.doesNotMatch(newsletter, /<form|<input|<button/, item.name);
     }
   }
 });
@@ -127,8 +127,7 @@ test("each configured state is rendered consistently across every newsletter sur
         for (const productPage of productPages) assert.match(productPage, /Newsletter signup is not active/, item.name);
         assert.doesNotMatch(pages.newsletter, /action="https?:\/\//, item.name);
         assert.doesNotMatch(pages.newsletter, /<form[^>]*method=/, item.name);
-        assert.match(pages.newsletter, /<input[^>]*disabled aria-disabled="true"/, item.name);
-        assert.match(pages.newsletter, /<button[^>]*disabled aria-disabled="true"/, item.name);
+        assert.doesNotMatch(pages.newsletter, /<form\b|<input[^>]*id="email"|Signup unavailable/, item.name);
         assert.match(pages.success, /No subscription confirmation is available/, item.name);
         assert.match(pages.error, /Return to the newsletter page for current availability/, item.name);
       }
