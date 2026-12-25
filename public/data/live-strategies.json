@@ -1,0 +1,140 @@
+[
+  {
+    "id": "F",
+    "name": "Core Blend",
+    "slug": "core-blend",
+    "family": "Fixed-weight ensemble",
+    "short": "Combines four directional neural networks with equal weight to produce a single market forecast.",
+    "architecture": "An ensemble of four independently fitted directional neural networks. Each contributes exactly one quarter of the combined conditional upper-barrier-first probability.",
+    "layers": "Four 9→8→1 tanh multilayer perceptrons with sigmoid outputs, followed by a fixed arithmetic average.",
+    "training": "Each expert was trained independently on the Phase 3A historical fitting window and selected on its validation window. Expert checkpoints remain frozen during prospective inference.",
+    "parameters": "356 directional expert-bank parameters and 0 routing parameters.",
+    "distinction": "The fixed 25% allocation provides the baseline for measuring the value of context-dependent weighting.",
+    "limitations": "Equal weighting cannot respond to market context by reallocating between experts. The shared input data and model structure can yield similar forecasts.",
+    "sources": [
+      {
+        "label": "Forward paper-trading protocol",
+        "url": "https://github.com/vertico-defi/btc-regime-moe/blob/63db7254e3cb6ce46a5081af08dd467bd03f4cae/thesis/gate_hierarchical_moe/forward/20261223_shutdown/Gate_MoE_Forward_Codex.md"
+      },
+      {
+        "label": "Phase 3A architecture and experiment protocol",
+        "url": "https://github.com/vertico-defi/btc-regime-moe/blob/8575e5a86e4f3953ae079b42debce64af0aa78ed/thesis/gate_hierarchical_moe/phase3a/gate_hierarchical_moe_phase3a_20261221T222741Z/PROTOCOL.md"
+      }
+    ]
+  },
+  {
+    "id": "A",
+    "name": "Context Linear",
+    "slug": "context-linear",
+    "family": "Frozen-bank affine gating",
+    "short": "Adjusts the influence of four frozen forecasting models according to observed market context.",
+    "architecture": "A dense affine-logit router converts five market-context features into four softmax weights. All four experts contribute to the conditional directional probability.",
+    "layers": "Four 9→8→1 tanh expert networks and a 5→4 affine-logit softmax gate. The experts have sigmoid outputs.",
+    "training": "Phase 3A independently fitted and selected the four experts, froze them, then fitted and selected the affine gate on a later historical window. All deployed checkpoints remain frozen in the live test.",
+    "parameters": "356 frozen expert-bank parameters and 24 learned gate parameters, 380 total directional parameters.",
+    "distinction": "Its gate changes allocation with market context through affine logit relationships.",
+    "limitations": "Gate logits have a restricted affine structure. The expert forecasts may be redundant, and greater flexibility does not establish improved trading outcomes.",
+    "sources": [
+      {
+        "label": "Forward paper-trading protocol",
+        "url": "https://github.com/vertico-defi/btc-regime-moe/blob/63db7254e3cb6ce46a5081af08dd467bd03f4cae/thesis/gate_hierarchical_moe/forward/20261223_shutdown/Gate_MoE_Forward_Codex.md"
+      },
+      {
+        "label": "Phase 3A architecture and experiment protocol",
+        "url": "https://github.com/vertico-defi/btc-regime-moe/blob/8575e5a86e4f3953ae079b42debce64af0aa78ed/thesis/gate_hierarchical_moe/phase3a/gate_hierarchical_moe_phase3a_20261221T222741Z/PROTOCOL.md"
+      }
+    ]
+  },
+  {
+    "id": "N",
+    "name": "Context Neural",
+    "slug": "context-neural",
+    "family": "Frozen-bank neural gating",
+    "short": "Uses a neural router to combine the same four forecasting models through a flexible market-dependent allocation.",
+    "architecture": "A dense neural router maps five market-context features through a hidden layer to softmax weights for four previously fitted directional experts.",
+    "layers": "Four 9→8→1 tanh expert networks and a 5→8→4 tanh neural gate with softmax output. The experts have sigmoid outputs.",
+    "training": "Phase 3A independently fitted and selected the experts, froze the common bank, then fitted and selected the nonlinear gate on a later historical window. All deployed checkpoints remain frozen in prospective inference.",
+    "parameters": "356 frozen expert-bank parameters and 84 learned gate parameters, 440 total directional parameters.",
+    "distinction": "Shares the original frozen expert bank with Context Linear. Its additional hidden layer allows nonlinear relationships between context and expert allocation.",
+    "limitations": "Additional gate capacity can increase overfitting. A nonlinear router may provide little extra information when expert forecasts are similar.",
+    "sources": [
+      {
+        "label": "Forward paper-trading protocol",
+        "url": "https://github.com/vertico-defi/btc-regime-moe/blob/63db7254e3cb6ce46a5081af08dd467bd03f4cae/thesis/gate_hierarchical_moe/forward/20261223_shutdown/Gate_MoE_Forward_Codex.md"
+      },
+      {
+        "label": "Phase 3A architecture and experiment protocol",
+        "url": "https://github.com/vertico-defi/btc-regime-moe/blob/8575e5a86e4f3953ae079b42debce64af0aa78ed/thesis/gate_hierarchical_moe/phase3a/gate_hierarchical_moe_phase3a_20261221T222741Z/PROTOCOL.md"
+      }
+    ]
+  },
+  {
+    "id": "S",
+    "name": "Direct Network",
+    "slug": "direct-network",
+    "family": "Single neural network",
+    "short": "Produces a directional forecast directly from one larger neural network.",
+    "architecture": "One standalone directional neural network estimates the conditional probability of an upper barrier being reached first.",
+    "layers": "A 9→40→1 tanh multilayer perceptron with sigmoid output.",
+    "training": "Phase 3A trained and selected this single model on the same initial historical window as the expert bank. It received no later gate-training updates and remains frozen in prospective inference.",
+    "parameters": "441 directional network parameters.",
+    "distinction": "A near parameter-matched single-network control for Context Neural, with its own training chronology.",
+    "limitations": "A single prediction has no expert-allocation mechanism. Comparisons with routed ensembles also reflect differences in training chronology and the labeled information used.",
+    "sources": [
+      {
+        "label": "Forward paper-trading protocol",
+        "url": "https://github.com/vertico-defi/btc-regime-moe/blob/63db7254e3cb6ce46a5081af08dd467bd03f4cae/thesis/gate_hierarchical_moe/forward/20261223_shutdown/Gate_MoE_Forward_Codex.md"
+      },
+      {
+        "label": "Phase 3A architecture and experiment protocol",
+        "url": "https://github.com/vertico-defi/btc-regime-moe/blob/8575e5a86e4f3953ae079b42debce64af0aa78ed/thesis/gate_hierarchical_moe/phase3a/gate_hierarchical_moe_phase3a_20261221T222741Z/PROTOCOL.md"
+      }
+    ]
+  },
+  {
+    "id": "Nj",
+    "name": "Joint Neural",
+    "slug": "joint-neural",
+    "family": "Jointly trained neural gating",
+    "short": "Combines four forecasting models and a neural router trained together to optimize directional probability estimates.",
+    "architecture": "A dense nonlinear softmax gate and four directional experts form a jointly trained mixture. The current live system evaluates their selected historical checkpoints.",
+    "layers": "Four 9→8→1 tanh experts with sigmoid outputs and a 5→8→4 tanh neural softmax gate.",
+    "training": "Phase 3B started from the selected Phase 3A expert bank and a freshly initialized neural gate. Expert and gate parameters were eligible to update together on the later historical fitting window. The selected epoch could be zero. All deployed weights remain frozen during live inference.",
+    "parameters": "356 expert-bank and 84 gate parameters, 440 parameters jointly eligible for historical optimization.",
+    "distinction": "Joint optimization permits both the neural router and the directional expert representations to adjust during the historical fitting stage.",
+    "limitations": "The gate and expert bank can change together during training, which complicates attribution. Historical joint optimization provides no evidence of automatic superiority.",
+    "sources": [
+      {
+        "label": "Forward paper-trading protocol",
+        "url": "https://github.com/vertico-defi/btc-regime-moe/blob/63db7254e3cb6ce46a5081af08dd467bd03f4cae/thesis/gate_hierarchical_moe/forward/20261223_shutdown/Gate_MoE_Forward_Codex.md"
+      },
+      {
+        "label": "Phase 3B joint-learning architecture and protocol",
+        "url": "https://github.com/vertico-defi/btc-regime-moe/blob/10b5b4cc7c98e325ec6881c56a2defb16b374ec1/thesis/gate_hierarchical_moe/phase3b/gate_hierarchical_moe_phase3b_20261222T220651Z/PROTOCOL.md"
+      }
+    ]
+  },
+  {
+    "id": "Aj",
+    "name": "Joint Linear",
+    "slug": "joint-linear",
+    "family": "Jointly trained affine gating",
+    "short": "Combines four forecasting models and a context-dependent affine router fitted together.",
+    "architecture": "A dense affine-logit softmax gate and four directional experts form a jointly trained mixture. The current live system evaluates their selected historical checkpoints.",
+    "layers": "Four 9→8→1 tanh experts with sigmoid outputs and a 5→4 affine-logit softmax gate.",
+    "training": "Phase 3B started from the selected Phase 3A expert bank and a freshly initialized affine gate. Expert and gate parameters were eligible to update together on the later historical fitting window. The selected epoch could be zero. All deployed weights remain frozen during live inference.",
+    "parameters": "356 expert-bank and 24 gate parameters, 380 parameters jointly eligible for historical optimization.",
+    "distinction": "A companion joint-training control to Joint Neural that uses a simpler affine-logit routing structure.",
+    "limitations": "Jointly trained experts can diverge from their starting forecasts. Comparing the two joint systems captures training changes across both the router and the bank.",
+    "sources": [
+      {
+        "label": "Forward paper-trading protocol",
+        "url": "https://github.com/vertico-defi/btc-regime-moe/blob/63db7254e3cb6ce46a5081af08dd467bd03f4cae/thesis/gate_hierarchical_moe/forward/20261223_shutdown/Gate_MoE_Forward_Codex.md"
+      },
+      {
+        "label": "Phase 3B joint-learning architecture and protocol",
+        "url": "https://github.com/vertico-defi/btc-regime-moe/blob/10b5b4cc7c98e325ec6881c56a2defb16b374ec1/thesis/gate_hierarchical_moe/phase3b/gate_hierarchical_moe_phase3b_20261222T220651Z/PROTOCOL.md"
+      }
+    ]
+  }
+]

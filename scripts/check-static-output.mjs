@@ -3,7 +3,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const base = "/crypto-research-portfolio";
-const required = ["start-here", "research", "research/regimemoe", "research/methodology", "research/evidence", "thesis", "architecture", "research-log", "insights", "resources", "resources/backtest-audit-starter", "resources/strategy-preregistration-starter", "tools/transaction-cost-drag", "tools/backtest-readiness", "download", "newsletter", "products", "products/audit-first-toolkit", "about", "legal"];
+const required = ["live", "live/strategies", "live/strategies/core-blend", "live/strategies/context-linear", "live/strategies/context-neural", "live/strategies/direct-network", "live/strategies/joint-neural", "live/strategies/joint-linear", "start-here", "research", "research/regimemoe", "research/methodology", "research/evidence", "thesis", "architecture", "research-log", "insights", "resources", "resources/backtest-audit-starter", "resources/strategy-preregistration-starter", "tools/transaction-cost-drag", "tools/backtest-readiness", "download", "newsletter", "products", "products/audit-first-toolkit", "about", "legal"];
 const assetExtension = /\.(?:pdf|svg|png|jpe?g|css|js|json|xml|txt)$/i;
 const visit = directory => readdirSync(directory, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? visit(path.join(directory, entry.name)) : [path.join(directory, entry.name)]);
 export const checkStaticOutput = (root = process.cwd()) => {
