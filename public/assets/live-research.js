@@ -410,58 +410,88 @@ function drawHistory(points) {
 }
 async function loadHistory() {
   const info = document.getElementById('history-status');
+  const periodControl = document.getElementById('history-period');
+  const durations = {'1h':3600000, '24h':86400000, '7d':604800000, '30d':2592000000};
+  const cache = new Map();
+  let manifest = null, staticEntries = null, points = [], generation = 0;
   try {
-    let doc, manifest = null, partitioned = false;
+    let partitioned = false;
     try {
       const manifestUrl = new URL('../data/history/manifest.json', import.meta.url), response = await fetch(manifestUrl);
       if (!response.ok) throw Error('No partitioned archive');
       partitioned = true;
       manifest = await response.json();
-      if (manifest.schema !== 1 || manifest.experiment !== 'gate-moe-forward' || manifest.program !== PROGRAM || manifest.account !== ACCOUNT || !Array.isArray(manifest.partitions)) throw Error('Invalid archive manifest');
-      const observations = [];
+      if (manifest.schema !== 1 || manifest.experiment !== 'gate-moe-forward' || manifest.program !== PROGRAM || manifest.account !== ACCOUNT || !Array.isArray(manifest.partitions) || !Array.isArray(manifest.sequence_gaps)) throw Error('Invalid archive manifest');
+      let total = 0, lastDate = '';
       for (const part of manifest.partitions) {
-        if (!/^\d{4}-\d{2}-\d{2}\.json$/.test(part.file) || !/^[0-9a-f]{64}$/.test(part.sha256)) throw Error('Invalid archive partition');
-        const partResponse = await fetch(new URL(part.file, manifestUrl));
-        if (!partResponse.ok) throw Error('Archive partition unavailable');
-        const bytes = new Uint8Array(await partResponse.arrayBuffer());
-        if (hex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))) !== part.sha256) throw Error('Archive partition hash mismatch');
-        const partition = JSON.parse(new TextDecoder().decode(bytes));
-        if (partition.schema !== 1 || partition.experiment !== 'gate-moe-forward' || partition.epoch !== manifest.genesis || !Array.isArray(partition.observations) || partition.observations.length !== part.count) throw Error('Invalid archive partition');
-        observations.push(...partition.observations);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(part.date) || part.file !== part.date + '.json' || part.date <= lastDate || !/^[0-9a-f]{64}$/.test(part.sha256) || !Number.isSafeInteger(part.count) || part.count < 1) throw Error('Invalid archive partition');
+        lastDate = part.date; total += part.count;
       }
-      if (observations.length !== manifest.observations) throw Error('Archive coverage mismatch');
-      doc = {schema:1, experiment:'gate-moe-forward', observations};
+      if (total !== manifest.observations) throw Error('Archive coverage mismatch');
     } catch (e) {
       if (partitioned) throw e;
       const response = await fetch(new URL('../data/live-history.json', import.meta.url));
       if (!response.ok) throw Error('No public archive');
-      doc = await response.json();
+      const doc = await response.json();
+      if (doc.schema !== 1 || doc.experiment !== 'gate-moe-forward' || !Array.isArray(doc.observations)) throw Error('Invalid archive');
+      staticEntries = doc.observations;
     }
-    if (doc.schema !== 1 || doc.experiment !== 'gate-moe-forward' || !Array.isArray(doc.observations)) throw Error('Invalid archive');
-    const points = [];
-    let lastSeq = 0n;
-    for (const entry of doc.observations) {
-      const seq = BigInt(entry.sequence);
-      if (seq <= lastSeq || !/^[0-9a-f]{2512}$/.test(entry.payload)) throw Error('Invalid archive sequence or payload');
-      const bytes = Uint8Array.from(entry.payload.match(/../g), x => parseInt(x, 16));
-      const h = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
-      if (h !== entry.hash) throw Error('Archive hash mismatch');
-      const point = decode(bytes); point.sequence = seq; points.push(point);
-      lastSeq = seq;
-    }
-    if (!points.length) throw Error('No published history');
-    info.textContent = `${points.length} archived finalized observations · coverage ${utc(points[0].source)} to ${utc(points.at(-1).source)} · ${manifest ? `archive last generated ${manifest.archive_generated_at || 'Unavailable'} · ${manifest.sequence_gaps.length} missing sequence ranges · ${manifest.temporal_gaps ?? 0} observation gaps over 7.5 minutes` : 'static archive'}. The live table updates separately. Requested periods may contain less history than their full duration. Lines break at stale or missing rows and gaps over 7.5 minutes. Hashes verify archive consistency, not research correctness.`;
     const draw = () => drawHistory(points);
+    async function updatePeriod() {
+      const request = ++generation;
+      try {
+        const period = periodControl?.value || 'all', cutoff = durations[period] ? Date.now() - durations[period] : null;
+        let entries = staticEntries;
+        if (manifest) {
+          const manifestUrl = new URL('../data/history/manifest.json', import.meta.url);
+          const firstDay = cutoff === null ? '' : new Date(cutoff).toISOString().slice(0, 10);
+          entries = [];
+          for (const part of manifest.partitions.filter(part => part.date >= firstDay)) {
+            let observation = cache.get(part.file + part.sha256);
+            if (!observation) {
+              const response = await fetch(new URL(part.file, manifestUrl));
+              if (!response.ok) throw Error('Archive partition unavailable');
+              const bytes = new Uint8Array(await response.arrayBuffer());
+              if (hex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))) !== part.sha256) throw Error('Archive partition hash mismatch');
+              const data = JSON.parse(new TextDecoder().decode(bytes));
+              if (data.schema !== 1 || data.experiment !== 'gate-moe-forward' || data.epoch !== manifest.genesis || !Array.isArray(data.observations) || data.observations.length !== part.count) throw Error('Invalid archive partition');
+              observation = data.observations; cache.set(part.file + part.sha256, observation);
+            }
+            entries.push(...observation);
+          }
+        }
+        const decoded = [];
+        let lastSeq = 0n, lastSource = 0;
+        for (const entry of entries) {
+          const seq = BigInt(entry.sequence);
+          if (seq <= lastSeq || !/^[0-9a-f]{2512}$/.test(entry.payload)) throw Error('Invalid archive sequence or payload');
+          const bytes = Uint8Array.from(entry.payload.match(/../g), x => parseInt(x, 16));
+          const h = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+          if (h !== entry.hash) throw Error('Archive hash mismatch');
+          const point = decode(bytes); point.sequence = seq;
+          if (point.source <= lastSource) throw Error('Archive source timestamp regression');
+          lastSeq = seq; lastSource = point.source;
+          if (cutoff === null || point.source >= cutoff) decoded.push(point);
+        }
+        if (request !== generation) return;
+        points = decoded;
+        const total = manifest ? manifest.observations : staticEntries.length;
+        const coverage = manifest ? `${utc(manifest.first_source_ms)} to ${utc(manifest.last_source_ms)}` : decoded.length ? `${utc(decoded[0].source)} to ${utc(decoded.at(-1).source)}` : 'Unavailable for selected period';
+        info.textContent = `${total} archived finalized observations · ${points.length} in selected period · coverage ${coverage} · ${manifest ? `archive last generated ${manifest.archive_generated_at || 'Unavailable'} · ${manifest.sequence_gaps.length} missing sequence ranges · ${manifest.temporal_gaps ?? 0} observation gaps over 7.5 minutes` : 'static archive'}. The live table updates separately. Requested periods may contain less history than their full duration. Lines break at stale or missing rows and gaps over 7.5 minutes. Hashes verify archive consistency, not research correctness.`;
+        draw();
+      } catch (e) {
+        if (request !== generation) return;
+        points = []; info.textContent = `History unavailable: ${e.message}`;
+        document.getElementById('history-legend')?.replaceChildren();
+      }
+    }
     document.getElementById('history-arm').addEventListener('change', draw);
     document.getElementById('history-seed').addEventListener('change', draw);
-    document.getElementById('history-period')?.addEventListener('change', draw);
+    periodControl?.addEventListener('change', updatePeriod);
     document.getElementById('history-metric')?.addEventListener('change', draw);
     let resizeTimer;
-    window.addEventListener('resize', () => {
-      clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(draw, 120);
-    });
-    draw();
+    window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(draw, 120); });
+    await updatePeriod();
   } catch (e) {
     info.textContent = `History unavailable: ${e.message}`;
     document.getElementById('history-legend')?.replaceChildren();
