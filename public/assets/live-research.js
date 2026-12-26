@@ -296,7 +296,9 @@ function selectedSeries() {
 }
 function historicalEquity(point, series) {
   const row = point.rows[series.index];
-  return row.state === 0 ? row.equity : null;
+  const field = document.getElementById('history-metric')?.value || 'equity';
+  const value = row.state === 0 ? row[field] : null;
+  return value == null ? null : field === 'equity' ? value : value * 100;
 }
 function historyLegend(series, points) {
   const legend = document.getElementById('history-legend');
@@ -317,6 +319,11 @@ function historyLegend(series, points) {
 function drawHistory(points) {
   const canvas = document.getElementById('history-chart');
   const series = selectedSeries();
+  const period = document.getElementById('history-period')?.value || 'all';
+  const durations = {'1h':3600000, '24h':86400000, '7d':604800000, '30d':2592000000};
+  if (durations[period]) points = points.filter(point => point.source >= Date.now() - durations[period]);
+  const metric = document.getElementById('history-metric')?.value || 'equity';
+  const metricLabel = ({equity:'Equity (USDT)', ret:'Cumulative gross return (%)', drawdown:'Maximum drawdown (%)'})[metric];
   historyLegend(series, points);
   const values = points.flatMap(point => series.map(item => historicalEquity(point, item)).filter(value => value != null));
   const width = Math.max(280, Math.round(canvas.getBoundingClientRect().width || 1000));
@@ -331,8 +338,8 @@ function drawHistory(points) {
   ctx.font = '12px system-ui, sans-serif';
   ctx.fillStyle = '#526175';
   if (!values.length) {
-    ctx.fillText('No available archived equity for this selection.', 16, 40);
-    canvas.setAttribute('aria-label', 'No available archived equity for this selection.');
+    ctx.fillText('No available archived values for this selection.', 16, 40);
+    canvas.setAttribute('aria-label', 'No available archived values for this selection.');
     return;
   }
 
@@ -355,7 +362,7 @@ function drawHistory(points) {
   }).format(timestamp);
 
   ctx.textAlign = 'left';
-  ctx.fillText('Equity (USDT)', margin.left, 13);
+  ctx.fillText(metricLabel, margin.left, 13);
   ctx.strokeStyle = '#d8dfe8';
   ctx.lineWidth = 1;
   for (let i = 0; i <= 4; i++) {
@@ -381,15 +388,16 @@ function drawHistory(points) {
     ctx.setLineDash(item.dash);
     ctx.lineWidth = 2;
     ctx.beginPath();
-    let previous = null;
+    let previous = null, previousSequence = null;
     const marks = [];
     for (const point of points) {
       const value = historicalEquity(point, item);
-      if (value == null) { previous = null; continue; }
+      if (value == null) { previous = null; previousSequence = null; continue; }
       const px = x(point.source), py = y(value);
-      if (previous === null || point.source < previous || point.source - previous > 900000) ctx.moveTo(px, py);
+      if (previous === null || point.source < previous || point.source - previous > 450000 || (previousSequence !== null && point.sequence !== previousSequence + 1n)) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
       previous = point.source;
+      previousSequence = point.sequence;
       marks.push([px, py]);
     }
     ctx.stroke();
@@ -398,14 +406,37 @@ function drawHistory(points) {
       ctx.beginPath(); ctx.arc(px, py, 2.3, 0, 2 * Math.PI); ctx.fill();
     }
   }
-  canvas.setAttribute('aria-label', `Static archive, ${series.length} selected seed series, ${points.length} finalized observations from ${utc(t0)} to ${utc(t1)}. Equity range ${format(lowValue)} to ${format(highValue)} USDT. Lines break at missing or stale rows and gaps over 15 minutes.`);
+  canvas.setAttribute('aria-label', `Static archive, ${series.length} selected seed series, ${points.length} finalized observations from ${utc(t0)} to ${utc(t1)}. ${metricLabel} range ${format(lowValue)} to ${format(highValue)}. Lines break at missing or stale rows and gaps over 7.5 minutes.`);
 }
 async function loadHistory() {
   const info = document.getElementById('history-status');
   try {
-    const url = new URL('../data/live-history.json', import.meta.url), response = await fetch(url);
-    if (!response.ok) throw Error('No public archive');
-    const doc = await response.json();
+    let doc, manifest = null, partitioned = false;
+    try {
+      const manifestUrl = new URL('../data/history/manifest.json', import.meta.url), response = await fetch(manifestUrl);
+      if (!response.ok) throw Error('No partitioned archive');
+      partitioned = true;
+      manifest = await response.json();
+      if (manifest.schema !== 1 || manifest.experiment !== 'gate-moe-forward' || manifest.program !== PROGRAM || manifest.account !== ACCOUNT || !Array.isArray(manifest.partitions)) throw Error('Invalid archive manifest');
+      const observations = [];
+      for (const part of manifest.partitions) {
+        if (!/^\d{4}-\d{2}-\d{2}\.json$/.test(part.file) || !/^[0-9a-f]{64}$/.test(part.sha256)) throw Error('Invalid archive partition');
+        const partResponse = await fetch(new URL(part.file, manifestUrl));
+        if (!partResponse.ok) throw Error('Archive partition unavailable');
+        const bytes = new Uint8Array(await partResponse.arrayBuffer());
+        if (hex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))) !== part.sha256) throw Error('Archive partition hash mismatch');
+        const partition = JSON.parse(new TextDecoder().decode(bytes));
+        if (partition.schema !== 1 || partition.experiment !== 'gate-moe-forward' || partition.epoch !== manifest.genesis || !Array.isArray(partition.observations) || partition.observations.length !== part.count) throw Error('Invalid archive partition');
+        observations.push(...partition.observations);
+      }
+      if (observations.length !== manifest.observations) throw Error('Archive coverage mismatch');
+      doc = {schema:1, experiment:'gate-moe-forward', observations};
+    } catch (e) {
+      if (partitioned) throw e;
+      const response = await fetch(new URL('../data/live-history.json', import.meta.url));
+      if (!response.ok) throw Error('No public archive');
+      doc = await response.json();
+    }
     if (doc.schema !== 1 || doc.experiment !== 'gate-moe-forward' || !Array.isArray(doc.observations)) throw Error('Invalid archive');
     const points = [];
     let lastSeq = 0n;
@@ -415,14 +446,16 @@ async function loadHistory() {
       const bytes = Uint8Array.from(entry.payload.match(/../g), x => parseInt(x, 16));
       const h = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
       if (h !== entry.hash) throw Error('Archive hash mismatch');
-      points.push(decode(bytes));
+      const point = decode(bytes); point.sequence = seq; points.push(point);
       lastSeq = seq;
     }
     if (!points.length) throw Error('No published history');
-    info.textContent = `${points.length} archived finalized observations · static archive through sequence ${lastSeq}, ${utc(points.at(-1).source)}. The live table updates separately. Lines break at stale or missing rows and gaps over 15 minutes. Hashes verify archive consistency, not research correctness.`;
+    info.textContent = `${points.length} archived finalized observations · coverage ${utc(points[0].source)} to ${utc(points.at(-1).source)} · ${manifest ? `archive last generated ${manifest.archive_generated_at || 'Unavailable'} · ${manifest.sequence_gaps.length} missing sequence ranges · ${manifest.temporal_gaps ?? 0} observation gaps over 7.5 minutes` : 'static archive'}. The live table updates separately. Requested periods may contain less history than their full duration. Lines break at stale or missing rows and gaps over 7.5 minutes. Hashes verify archive consistency, not research correctness.`;
     const draw = () => drawHistory(points);
     document.getElementById('history-arm').addEventListener('change', draw);
     document.getElementById('history-seed').addEventListener('change', draw);
+    document.getElementById('history-period')?.addEventListener('change', draw);
+    document.getElementById('history-metric')?.addEventListener('change', draw);
     let resizeTimer;
     window.addEventListener('resize', () => {
       clearTimeout(resizeTimer);

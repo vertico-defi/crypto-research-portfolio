@@ -11,14 +11,14 @@ const account = 'DyMSYGD5N6q4ybLrVrEPyhyTi3qCwbCXCs3DfRkxTjnL';
 const arms = ['F', 'A', 'N', 'S', 'Nj', 'Aj'];
 const ids = [
   'live-status', 'live-overview', 'live-comparisons', 'live-table', 'live-chain',
-  'history-status', 'history-arm', 'history-seed', 'history-chart', 'history-legend'
+  'history-status', 'history-arm', 'history-seed', 'history-period', 'history-metric', 'history-chart', 'history-legend'
 ];
 const fields = ['position', 'return', 'drawdown', 'equity', 'seeds'];
 const sourceFile = readFileSync(new URL('../public/assets/live-research.js', import.meta.url), 'utf8');
 // The production script uses import.meta.url to resolve a static archive. Evaluate its
 // otherwise unchanged body in a dependency-free VM with a synthetic browser origin.
-assert.equal(sourceFile.match(/import\.meta\.url/g)?.length, 1);
-const script = sourceFile.replace('import.meta.url', JSON.stringify('https://example.test/assets/live-research.js'));
+assert.equal(sourceFile.match(/import\.meta\.url/g)?.length, 2);
+const script = sourceFile.replaceAll('import.meta.url', JSON.stringify('https://example.test/assets/live-research.js'));
 
 class SyntheticNode {
   constructor(tag = 'div') {
@@ -78,8 +78,9 @@ function snapshotResult(mode) {
   };
 }
 
-function fixture(initialMode, { invalidArchive = false } = {}) {
+function fixture(initialMode, { invalidArchive = false, partitioned = false, invalidPartition = false } = {}) {
   const nodes = Object.fromEntries(ids.map(id => [id, new SyntheticNode()]));
+  nodes['history-metric'].value = 'equity';
   const cards = arms.map(arm => {
     const card = new SyntheticNode('article');
     card.dataset.arm = arm;
@@ -90,6 +91,9 @@ function fixture(initialMode, { invalidArchive = false } = {}) {
   });
   const doc = structuredClone(archive);
   if (invalidArchive) doc.observations[0].hash = '0'.repeat(64);
+  const partition = Buffer.from(JSON.stringify({schema:1, experiment:'gate-moe-forward', epoch:'test-epoch', observations:doc.observations}));
+  const partitionHash = createHash('sha256').update(partition).digest('hex');
+  const manifest = {schema:1, experiment:'gate-moe-forward', genesis:'test-epoch', program, account, observations:doc.observations.length, archive_generated_at:'2026-12-26T00:00:00Z', sequence_gaps:[], partitions:[{file:'2026-12-25.json',sha256:invalidPartition ? '0'.repeat(64) : partitionHash,count:doc.observations.length}]};
   let mode = initialMode;
   const requests = [];
   const context = vm.createContext({
@@ -100,6 +104,8 @@ function fixture(initialMode, { invalidArchive = false } = {}) {
     },
     window: { devicePixelRatio: 1, addEventListener() {} },
     fetch: async (url, options) => {
+      if (String(url).includes('/history/manifest.json')) return partitioned ? {ok:true,json:async()=>manifest} : {ok:false};
+      if (String(url).includes('/history/2026-12-25.json')) return {ok:true,arrayBuffer:async()=>Uint8Array.from(partition).buffer};
       if (String(url).includes('live-history.json')) return { ok: true, json: async () => doc };
       const request = JSON.parse(options.body);
       requests.push(request);
@@ -181,4 +187,18 @@ test('tampered history is rejected independently of a valid live snapshot', asyn
   assert.equal(f.nodes['live-status'].textContent, 'Fresh');
   assert.match(f.nodes['history-status'].textContent, /Archive hash mismatch/);
   assert.equal(f.nodes['history-legend'].children.length, 0);
+});
+
+test('partitioned archive verifies data and supports periods and metrics', async () => {
+  const f = fixture('fresh', { partitioned:true }); await start(f);
+  assert.match(f.nodes['history-status'].textContent, /archive last generated/);
+  f.nodes['history-metric'].value='ret'; f.nodes['history-metric'].listeners.change();
+  assert.match(f.nodes['history-chart'].attributes['aria-label'], /Cumulative gross return/);
+  f.nodes['history-period'].value='1h'; f.nodes['history-period'].listeners.change();
+  assert.match(f.nodes['history-chart'].attributes['aria-label'], /No available archived values/);
+});
+test('tampered partition is rejected without hiding live data', async () => {
+  const f = fixture('fresh', { partitioned:true, invalidPartition:true }); await start(f);
+  assert.equal(f.nodes['live-status'].textContent,'Fresh');
+  assert.match(f.nodes['history-status'].textContent,/Archive partition hash mismatch/);
 });
