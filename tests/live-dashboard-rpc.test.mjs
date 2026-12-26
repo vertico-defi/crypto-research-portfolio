@@ -17,7 +17,7 @@ const fields = ['position', 'return', 'drawdown', 'equity', 'seeds'];
 const sourceFile = readFileSync(new URL('../public/assets/live-research.js', import.meta.url), 'utf8');
 // The production script uses import.meta.url to resolve a static archive. Evaluate its
 // otherwise unchanged body in a dependency-free VM with a synthetic browser origin.
-assert.equal(sourceFile.match(/import\.meta\.url/g)?.length, 2);
+assert.equal(sourceFile.match(/import\.meta\.url/g)?.length, 3);
 const script = sourceFile.replaceAll('import.meta.url', JSON.stringify('https://example.test/assets/live-research.js'));
 
 class SyntheticNode {
@@ -78,9 +78,10 @@ function snapshotResult(mode) {
   };
 }
 
-function fixture(initialMode, { invalidArchive = false, partitioned = false, invalidPartition = false } = {}) {
+function fixture(initialMode, { invalidArchive = false, partitioned = false, invalidPartition = false, initialPeriod = 'all' } = {}) {
   const nodes = Object.fromEntries(ids.map(id => [id, new SyntheticNode()]));
   nodes['history-metric'].value = 'equity';
+  nodes['history-period'].value = initialPeriod;
   const cards = arms.map(arm => {
     const card = new SyntheticNode('article');
     card.dataset.arm = arm;
@@ -93,9 +94,9 @@ function fixture(initialMode, { invalidArchive = false, partitioned = false, inv
   if (invalidArchive) doc.observations[0].hash = '0'.repeat(64);
   const partition = Buffer.from(JSON.stringify({schema:1, experiment:'gate-moe-forward', epoch:'test-epoch', observations:doc.observations}));
   const partitionHash = createHash('sha256').update(partition).digest('hex');
-  const manifest = {schema:1, experiment:'gate-moe-forward', genesis:'test-epoch', program, account, observations:doc.observations.length, archive_generated_at:'2026-12-26T00:00:00Z', sequence_gaps:[], partitions:[{file:'2026-12-25.json',sha256:invalidPartition ? '0'.repeat(64) : partitionHash,count:doc.observations.length}]};
+  const manifest = {schema:1, experiment:'gate-moe-forward', genesis:'test-epoch', program, account, observations:doc.observations.length, archive_generated_at:'2026-12-26T00:00:00Z', sequence_gaps:[], partitions:[{date:'2026-12-25',file:'2026-12-25.json',sha256:invalidPartition ? '0'.repeat(64) : partitionHash,count:doc.observations.length}]};
   let mode = initialMode;
-  const requests = [];
+  const requests = []; const archiveRequests = [];
   const context = vm.createContext({
     document: {
       getElementById: id => nodes[id],
@@ -105,7 +106,7 @@ function fixture(initialMode, { invalidArchive = false, partitioned = false, inv
     window: { devicePixelRatio: 1, addEventListener() {} },
     fetch: async (url, options) => {
       if (String(url).includes('/history/manifest.json')) return partitioned ? {ok:true,json:async()=>manifest} : {ok:false};
-      if (String(url).includes('/history/2026-12-25.json')) return {ok:true,arrayBuffer:async()=>Uint8Array.from(partition).buffer};
+      if (String(url).includes('/history/2026-12-25.json')) { archiveRequests.push(String(url)); return {ok:true,arrayBuffer:async()=>Uint8Array.from(partition).buffer}; }
       if (String(url).includes('live-history.json')) return { ok: true, json: async () => doc };
       const request = JSON.parse(options.body);
       requests.push(request);
@@ -118,7 +119,7 @@ function fixture(initialMode, { invalidArchive = false, partitioned = false, inv
     // No real timer or network resources are created by this synthetic test.
     setTimeout: () => 0, clearTimeout() {}
   });
-  return { context, nodes, cards, requests, setMode(value) { mode = value; } };
+  return { context, nodes, cards, requests, archiveRequests, setMode(value) { mode = value; } };
 }
 
 async function start(fixture) {
@@ -194,11 +195,19 @@ test('partitioned archive verifies data and supports periods and metrics', async
   assert.match(f.nodes['history-status'].textContent, /archive last generated/);
   f.nodes['history-metric'].value='ret'; f.nodes['history-metric'].listeners.change();
   assert.match(f.nodes['history-chart'].attributes['aria-label'], /Cumulative gross return/);
-  f.nodes['history-period'].value='1h'; f.nodes['history-period'].listeners.change();
+  f.nodes['history-period'].value='1h'; await f.nodes['history-period'].listeners.change();
   assert.match(f.nodes['history-chart'].attributes['aria-label'], /No available archived values/);
 });
 test('tampered partition is rejected without hiding live data', async () => {
   const f = fixture('fresh', { partitioned:true, invalidPartition:true }); await start(f);
   assert.equal(f.nodes['live-status'].textContent,'Fresh');
   assert.match(f.nodes['history-status'].textContent,/Archive partition hash mismatch/);
+});
+
+test('short periods do not fetch older daily partitions', async () => {
+  const f = fixture('fresh', { partitioned:true, initialPeriod:'1h' }); await start(f);
+  assert.equal(f.archiveRequests.length,0);
+  assert.match(f.nodes['history-status'].textContent,/0 in selected period/);
+  f.nodes['history-period'].value='all'; await f.nodes['history-period'].listeners.change();
+  assert.equal(f.archiveRequests.length,1);
 });
